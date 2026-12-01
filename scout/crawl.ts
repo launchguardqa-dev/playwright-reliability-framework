@@ -47,6 +47,37 @@ const MAX_SAMPLES = 10;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Errors that mean the page navigated (or reloaded) while Scout was reading it. */
+/** Wait before retrying a page load that failed because Scout's own connection dropped. */
+const NETWORK_RETRY_DELAY_MS = 3_000;
+
+/**
+ * Load failures usually caused by the scanning machine's connection rather than the site
+ * (Chromium net::ERR_*, Firefox NS_ERROR_*). Worth one retry: a site that really drops
+ * connections fails the retry too and is still reported. Timeouts and DNS failures are
+ * not included, since those usually are the site's problem.
+ */
+export function isTransientNetworkError(message: string): boolean {
+  return /ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_NETWORK_IO_SUSPENDED|ERR_CONNECTION_RESET|ERR_CONNECTION_CLOSED|NS_ERROR_OFFLINE|NS_ERROR_NET_RESET|NS_ERROR_NET_INTERRUPT/i.test(message);
+}
+
+/** The browser's own error pages (Chromium, Firefox). */
+const BROWSER_ERROR_PAGE = /^(chrome-error:|about:neterror)/;
+
+/**
+ * After a page fails to load, the browser shows its error page a moment later, and that
+ * navigation would interrupt whatever Scout loads next. Wait for it (briefly), then park
+ * the tab on about:blank so the next page starts clean.
+ */
+async function settleAfterFailedLoad(page: Page): Promise<void> {
+  if (!BROWSER_ERROR_PAGE.test(page.url())) {
+    await page.waitForEvent('framenavigated', {
+      predicate: (f) => f === page.mainFrame() && BROWSER_ERROR_PAGE.test(f.url()),
+      timeout: 2_000,
+    }).catch(() => {});
+  }
+  await page.goto('about:blank').catch(() => {});
+}
+
 export function isNavigationError(message: string): boolean {
   return /execution context was destroyed|because of a navigation|navigated while being checked|frame was detached|target (page, context or browser )?has been closed|cannot find context with specified id/i.test(message);
 }
@@ -390,20 +421,51 @@ export async function runScout(options: ScoutOptions, existingBrowser?: Browser)
 
       log(`[${pages.length + 1}/${maxPages}] ${url}`);
       events.reset();
-      const t0 = Date.now();
+      let t0 = Date.now();
       let status: number | null = null;
-      try {
-        scoutNavigating = true;
-        const response = await page.goto(url, { waitUntil: 'load', timeout: 30_000 }).finally(() => { scoutNavigating = false; });
-        status = response?.status() ?? null;
-      } catch (e) {
-        const message = (e as Error).message.split('\n')[0];
-        log(`  navigation failed: ${message}`);
-        // A visible browser shows a sign-in prompt instead of a 401 page; treat it the same.
-        if (/AUTH/i.test(message)) status = 401;
-        else navFailures.set(url, message);
+      let loadFailed = false;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          scoutNavigating = true;
+          const response = await page.goto(url, { waitUntil: 'load', timeout: 30_000 }).finally(() => { scoutNavigating = false; });
+          status = response?.status() ?? null;
+          break;
+        } catch (e) {
+          const message = (e as Error).message.split('\n')[0];
+          // After a failed load the browser commits its own error page a moment later, and that
+          // would interrupt Scout's next navigation (reporting a healthy page as failed). Park
+          // the tab on a blank page first, once the error page has landed. about:blank never
+          // touches the network.
+          await settleAfterFailedLoad(page);
+          // A dropped connection on Scout's side (Wi-Fi blip, network switch) says nothing about
+          // the site: wait, then try once more before reporting the page as failed.
+          if (attempt === 1 && isTransientNetworkError(message)) {
+            log(`  connection problem (${message}); retrying once`);
+            await sleep(Math.max(delayMs, NETWORK_RETRY_DELAY_MS));
+            t0 = Date.now(); // the page's load time is the successful attempt's, not the outage's
+            continue;
+          }
+          log(`  navigation failed: ${message}`);
+          // A visible browser shows a sign-in prompt instead of a 401 page; treat it the same.
+          if (/AUTH/i.test(message)) {
+            status = 401;
+          } else {
+            navFailures.set(url, message);
+            loadFailed = true;
+          }
+          break;
+        }
       }
       const loadMs = Date.now() - t0;
+
+      // The page never loaded, so the browser is showing an error screen or still the previous
+      // page. Analyzing that would report another page's content (or call this page a
+      // duplicate of it): record the failure and move on.
+      if (loadFailed) {
+        statusByUrl.set(url, null);
+        pages.push({ url, status: null, loadMs, title: '', findings: [] });
+        continue;
+      }
       // Give single-page apps a moment to render and surface late errors.
       await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
 
