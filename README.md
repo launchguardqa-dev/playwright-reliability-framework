@@ -1,6 +1,6 @@
 # playwright-reliability-framework
 
-> A Playwright + TypeScript automation framework built for reliability, maintainability, and CI stability. 189 tests across auth, cart, checkout, product, sorting, and navigation flows, a bug-detection matrix that proves the checks catch real defects, and LaunchGuard Scout, an automated QA scanner for any site. Gated by lint and typecheck in CI.
+> A Playwright + TypeScript automation framework built for reliability, maintainability, and CI stability. 194 tests across auth, cart, checkout, product, sorting, and navigation flows, a bug-detection matrix that proves the checks catch real defects, and LaunchGuard Scout, an automated QA scanner for any site. Gated by lint and typecheck in CI.
 
 [![Playwright Tests](https://github.com/launchguardqa-dev/playwright-reliability-framework/actions/workflows/playwright.yml/badge.svg)](https://github.com/launchguardqa-dev/playwright-reliability-framework/actions/workflows/playwright.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue)
@@ -226,6 +226,16 @@ Both fixes are covered by a fixture "city site" (`tests/scout/city-site.ts`) mod
 
 **Lazy-loading placeholders were flagged as "duplicate images."** On two city sites, carousels and news lists start every image on one placeholder (an inline 1×1 GIF on one, a shared `blank.png` on the other) and keep the real address in `data-src`/`data-lazy` until it scrolls into view. Scout saw a dozen different items "sharing one image file." Now each image is judged by the image it will actually show (its lazy-load address), and inline `data:` placeholders are ignored. A fixture page covers both patterns; its test fails on the previous code, while the real-duplicate test (three products sharing one file) still catches genuine bugs.
 
+### Benchmarked against known accessibility barriers
+
+The UK Government Digital Service publishes an [accessibility tool audit](https://alphagov.github.io/accessibility-tool-audit/test-cases.html): 142 test pages, each with one deliberate barrier. Scout flagged 26 of them (18%). That's expected for automated checks: most barriers (focus order, meaningful alt text, timing) need a human, which is why the government report includes a manual checklist. The run led to four fixes:
+- **axe best-practice rules are now included** (skipped heading levels, empty headings, positive tabindex, empty table headers), reported as low-severity "Best practice" findings with no WCAG criterion. On the missed test pages this adds 6 correct detections. The noisy `region` rule is left out.
+- **A dropped connection is retried once** after a short pause, which isn't counted as load time. A brief Wi-Fi drop during the run had turned healthy pages into high-severity "Page failed to load" findings.
+- **A page that fails to load is recorded as failed,** instead of Scout analyzing whatever the browser was still showing. Previously it was reported as a duplicate of the previous page, or as a page that "changed while being checked."
+- **A failed load no longer breaks the next page.** The browser's error page arrived a moment later and interrupted the next load, so a healthy page was reported as failed too. Found while writing these tests.
+
+`tests/scout/benchmark-site.ts` covers all four, using a page that resets connections for one second and a page that always resets them. 4 of the 5 tests fail on the previous code; the 5th is a guard (no `region` findings) and was checked by removing the exclusion. They passed 40/40 over 8 repeats with retries off.
+
 ### What it found on SauceDemo
 
 | User | Scout's findings |
@@ -314,7 +324,7 @@ playwright-reliability-framework/
 │   ├── product/product.spec.ts   # Product detail page (6)
 │   ├── sorting/sorting.spec.ts   # Sort order data integrity (6)
 │   ├── users/user-variants.spec.ts # 8 checks × 5 users: proves checks catch bugs (40)
-│   ├── scout/                    # Scout's own tests against a planted-bug fixture site, a city site, blocked sites, self-navigating pages, public-scan limits, unit tests (107)
+│   ├── scout/                    # Scout's own tests against a planted-bug fixture site, a city site, blocked sites, self-navigating pages, public-scan limits, connection drops, unit tests (112)
 │   └── smoke/                    # @smoke tag docs
 ├── scout/                        # LaunchGuard Scout scanner (crawl, checks, report, CLI, profiles)
 ├── .claude/skills/qa-run/        # /qa-run Claude Code skill: AI triage on top of Scout

@@ -309,8 +309,20 @@ async function embedHostFor(
   return cache.get(frameSelector);
 }
 
+/**
+ * axe best-practice rules Scout leaves out. "region" flags every piece of content outside a
+ * landmark, so on a typical site it fires on every page and buries the useful findings.
+ */
+const SKIPPED_BEST_PRACTICES = new Set(['region']);
+
 export async function checkAccessibility(page: Page, url: string, origin = url): Promise<Finding[]> {
-  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  // WCAG 2.1 A/AA rules, plus axe's best-practice rules (heading order, empty headings,
+  // positive tabindex, empty table headers...). Those aren't WCAG failures by themselves,
+  // so they're reported as low-severity "best practice" findings with no WCAG criterion.
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'])
+    .disableRules([...SKIPPED_BEST_PRACTICES])
+    .analyze();
   const cache = new Map<string, string | undefined>();
   const out: Finding[] = [];
   for (const v of results.violations) {
@@ -320,19 +332,22 @@ export async function checkAccessibility(page: Page, url: string, origin = url):
       const host = await embedHostFor(page, origin, node.target as AxeTarget, node.html ?? '', cache) ?? '';
       groups.set(host, [...(groups.get(host) ?? []), node]);
     }
+    const wcag = wcagFromTags(v.tags);
+    const bestPractice = !wcag.length && v.tags.includes('best-practice');
     for (const [host, nodes] of groups) {
+      const help = bestPractice ? `Best practice: ${v.help}` : v.help;
       out.push(finding({
         rule: `a11y:${v.id}`,
-        title: host ? `${v.help} (in embedded content from ${host})` : v.help,
-        severity: AXE_SEVERITY[v.impact ?? 'moderate'] ?? 'medium',
-        confidence: 'likely',
+        title: host ? `${help} (in embedded content from ${host})` : help,
+        severity: bestPractice ? 'low' : AXE_SEVERITY[v.impact ?? 'moderate'] ?? 'medium',
+        confidence: bestPractice ? 'heuristic' : 'likely',
         category: 'accessibility',
         // No per-page element count in the detail: the same rule on two pages with different
         // counts must merge into one finding. The affected elements are listed in `samples`.
         detail: `${v.description} (impact: ${v.impact ?? 'unknown'})`,
         samples: nodes.slice(0, 5).map((n) => (n.target as AxeTarget).map((t) => (Array.isArray(t) ? t.join(' >>> ') : t)).join(' ⟶ ')),
         helpUrl: v.helpUrl,
-        wcag: wcagFromTags(v.tags),
+        wcag,
         thirdParty: host || undefined,
       }, url));
     }
