@@ -1,6 +1,6 @@
 # playwright-reliability-framework
 
-> A Playwright + TypeScript automation framework built for reliability, maintainability, and CI stability. 194 tests across auth, cart, checkout, product, sorting, and navigation flows, a bug-detection matrix that proves the checks catch real defects, and LaunchGuard Scout, an automated QA scanner for any site. Gated by lint and typecheck in CI.
+> A Playwright + TypeScript automation framework built for reliability, maintainability, and CI stability. 212 tests across auth, cart, checkout, product, sorting, and navigation flows, a bug-detection matrix that proves the checks catch real defects, and LaunchGuard Scout, an automated QA scanner for any site. Gated by lint and typecheck in CI.
 
 [![Playwright Tests](https://github.com/launchguardqa-dev/playwright-reliability-framework/actions/workflows/playwright.yml/badge.svg)](https://github.com/launchguardqa-dev/playwright-reliability-framework/actions/workflows/playwright.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue)
@@ -176,6 +176,19 @@ A public-scan report is labeled as a limited preview throughout.
 
 **Every finding carries a confidence level:** *confirmed* (directly observed), *likely* (strong signal, like an axe violation), or *heuristic* (a pattern worth a human look). Heuristics are labeled as such, never presented as fact.
 
+### Lead-Path Snapshot: email and certificate health for small businesses
+
+```bash
+npm run scout -- https://business.example.com --snapshot --business "Example Plumbing Co."
+```
+
+A one-page report (HTML, PDF and JSON) for a business owner, in plain English with an OK / Check / Fix result per check:
+- **Email authentication from public DNS:** SPF (including the 10-lookup limit, counted through nested `include:` and `redirect=` the way receiving servers do), DMARC policy (none is Fix, `p=none` is Check, `quarantine`/`reject` at 100% is OK), DKIM on the selectors common providers use, and MX. DKIM that isn't found is reported as *"not found on common selectors"*, never "missing", because a custom selector can't be seen from outside. Revoked keys (empty `p=`) and wildcard records that answer for any name don't count as a key (both found on example.com).
+- **The security certificate:** one TLS handshake reads the issuer and expiry date. Under 14 days is a Check; expired, wrong hostname, untrusted or no HTTPS is a Fix.
+- **A bottom line, quick wins and a 30-second "see it for yourself" spam test**, written from the results.
+
+**Passive only, so no permission is needed:** the snapshot does public DNS lookups and a certificate handshake, and sends no HTTP request to the site (a test runs it against a local server and asserts zero requests). The PDF is rendered from the report itself, not from the site. The preparer's name and contact for the report header come from `launchguard.config.json`, which git ignores, so personal details never reach this public repo (see `launchguard.config.example.json`).
+
 ### Scout's own tests
 
 `tests/scout/` runs Scout against a local fixture site with **one planted bug per check** and a **clean control page that must produce zero findings**. To prove the tests can fail, two checks were deliberately sabotaged: disabling the image check failed the image test, and calling every page "slow" failed the clean-page test. Each sabotage was caught by exactly the test meant to catch it. Every later false-positive fix (below) also got a fixture test, and each one was confirmed to fail on the code from before the fix.
@@ -324,7 +337,7 @@ playwright-reliability-framework/
 │   ├── product/product.spec.ts   # Product detail page (6)
 │   ├── sorting/sorting.spec.ts   # Sort order data integrity (6)
 │   ├── users/user-variants.spec.ts # 8 checks × 5 users: proves checks catch bugs (40)
-│   ├── scout/                    # Scout's own tests against a planted-bug fixture site, a city site, blocked sites, self-navigating pages, public-scan limits, connection drops, unit tests (112)
+│   ├── scout/                    # Scout's own tests against a planted-bug fixture site, a city site, blocked sites, self-navigating pages, public-scan limits, connection drops, the Lead-Path Snapshot, unit tests (130)
 │   └── smoke/                    # @smoke tag docs
 ├── scout/                        # LaunchGuard Scout scanner (crawl, checks, report, CLI, profiles)
 ├── .claude/skills/qa-run/        # /qa-run Claude Code skill: AI triage on top of Scout

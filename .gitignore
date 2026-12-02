@@ -13,3 +13,6 @@ reports/
 
 # LaunchGuard Scout output
 scout-reports/
+
+# LaunchGuard personal/business config (your contact details): never commit
+launchguard.config.json

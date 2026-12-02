@@ -4,6 +4,7 @@ import { runScout } from './crawl';
 import { renderHtml } from './report';
 import { renderGovHtml } from './report-gov';
 import { Profile, Severity } from './types';
+import { loadPreparer, runSnapshot } from './snapshot/run';
 
 /**
  * LaunchGuard Scout CLI
@@ -12,6 +13,12 @@ import { Profile, Severity } from './types';
  *   npm run scout -- --profile scout/profiles/saucedemo.json --authorized --username problem_user
  *
  *   npm run scout -- https://agency.gov --public-scan --contact you@example.com --report gov
+ *
+ *   npm run scout -- https://business.com --snapshot --business "Example Plumbing Co."
+ *     Lead-Path Snapshot: passive email-authentication (SPF, DKIM, DMARC, MX) and certificate
+ *     checks, written up as a one-page HTML + PDF report and JSON. No permission needed: it
+ *     sends no request to the website itself. Your name and contact for the report header come
+ *     from launchguard.config.json (git-ignored; see launchguard.config.example.json), or --config <file>.
  *
  * Scan mode (exactly one is required):
  *   --authorized         You have permission to test the site: full crawl, PDFs downloaded and analyzed.
@@ -66,6 +73,11 @@ function fail(message: string): never {
 
 async function main() {
   const { args, positional } = parseArgs(process.argv.slice(2));
+
+  if (args.snapshot) {
+    if (args.authorized || args['public-scan']) fail('--snapshot is its own mode: drop --authorized / --public-scan.');
+    return snapshot(args, positional);
+  }
 
   if (args.authorized && args['public-scan']) {
     fail('choose one: --authorized (you have permission) or --public-scan (you do not).');
@@ -167,6 +179,45 @@ async function main() {
     const threshold = SEVERITIES.indexOf(failOn);
     if (result.findings.some((f) => SEVERITIES.indexOf(f.severity) <= threshold)) process.exit(1);
   }
+}
+
+/** Lead-Path Snapshot: passive email/SSL checks and a one-page sales report. */
+async function snapshot(args: Record<string, string | boolean>, positional: string[]) {
+  const target = positional[0];
+  if (!target) fail('give a URL. Example: npm run scout -- https://example.com --snapshot --business "Example Plumbing"');
+  let url: URL;
+  try {
+    url = new URL(/^https?:\/\//i.test(target) ? target : `https://${target}`);
+  } catch {
+    fail(`not a valid URL: ${target}`);
+  }
+  const preparer = loadPreparer(typeof args.config === 'string' ? args.config : undefined);
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const outDir = typeof args.out === 'string' ? args.out : path.join('scout-reports', `snapshot-${url.hostname}-${stamp}`);
+
+  console.log(`\nLaunchGuard Lead-Path Snapshot → ${url.hostname}`);
+  console.log('  Passive only: public DNS lookups and a certificate check. Nothing is submitted.\n');
+  const { result, files } = await runSnapshot({
+    url: url.toString(),
+    outDir,
+    businessName: typeof args.business === 'string' ? args.business : undefined,
+    preparer,
+    log: (m) => console.log(`  ${m}`),
+  });
+
+  const label = { ok: 'OK', check: 'Check', fix: 'Fix' };
+  const e = result.emailAuth;
+  console.log('');
+  console.log(`  Email authentication  ${label[e.overall]}`);
+  console.log(`    SPF    ${label[e.spf.status].padEnd(6)} ${e.spf.summary}`);
+  console.log(`    DKIM   ${label[e.dkim.status].padEnd(6)} ${e.dkim.summary}`);
+  console.log(`    DMARC  ${label[e.dmarc.status].padEnd(6)} ${e.dmarc.summary}`);
+  console.log(`    MX     ${label[e.mx.status].padEnd(6)} ${e.mx.summary}`);
+  console.log(`  Security certificate  ${label[result.ssl.status]}  ${result.ssl.summary}${result.ssl.issuer ? ` (${result.ssl.issuer})` : ''}`);
+  if (!preparer) console.log('\n  Tip: copy launchguard.config.example.json to launchguard.config.json to put your name and contact on the report.');
+  console.log(`\nReport: ${path.resolve(files.html)}`);
+  if (files.pdf) console.log(`PDF:    ${path.resolve(files.pdf)}`);
+  console.log(`Data:   ${path.resolve(files.json)}\n`);
 }
 
 main().catch((e) => fail((e as Error).message));
