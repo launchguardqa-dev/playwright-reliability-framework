@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, Browser } from '@playwright/test';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
@@ -200,29 +200,43 @@ test.describe('Snapshot: the one-page report', () => {
 });
 
 test.describe('Snapshot: running it', () => {
-  test('writes JSON, HTML and a one-page PDF, and sends no request to the website', async ({ browser }, testInfo) => {
+  /** Runs a snapshot of a local site that counts every request it receives. */
+  async function snapshotLocalSite(outDir: string, pdf: boolean, browser?: Browser) {
     let requests = 0;
     const server = http.createServer((_, res) => { requests++; res.end('hi'); });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address() as AddressInfo;
     try {
-      const outDir = testInfo.outputPath('snap');
-      const { result, files } = await runSnapshot({
+      const run = await runSnapshot({
         url: `http://127.0.0.1:${port}/`,
         outDir,
         businessName: 'Example Plumbing Co.',
         resolver: fakeDns({ '127.0.0.1': [] }),
         ssl: async (host) => ({ ...OK_SSL, host }),
+        pdf,
       }, browser);
-      expect(requests, 'passive: the snapshot never loads the site').toBe(0);
-      expect(result.emailAuth.overall).toBe('fix');
-      expect(JSON.parse(fs.readFileSync(files.json, 'utf8')).businessName).toBe('Example Plumbing Co.');
-      expect(fs.readFileSync(files.html, 'utf8')).toContain('Lead-Path Snapshot: Example Plumbing Co.');
-      const pdf = await PDFDocument.load(fs.readFileSync(files.pdf!));
-      expect(pdf.getPageCount(), 'fits on one page').toBe(1);
+      return { ...run, requests };
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  }
+
+  test('writes JSON and HTML, and sends no request to the website', async ({}, testInfo) => {
+    const { result, files, requests } = await snapshotLocalSite(testInfo.outputPath('snap'), false);
+    expect(requests, 'passive: the snapshot never loads the site').toBe(0);
+    expect(result.emailAuth.overall).toBe('fix');
+    expect(JSON.parse(fs.readFileSync(files.json, 'utf8')).businessName).toBe('Example Plumbing Co.');
+    expect(fs.readFileSync(files.html, 'utf8')).toContain('Lead-Path Snapshot: Example Plumbing Co.');
+    expect(files.pdf).toBeUndefined();
+  });
+
+  // Only Chromium can print PDFs: the Firefox and WebKit projects leave @chromium-only out
+  // (see playwright.config.ts), since CI's Firefox job installs Firefox alone.
+  test('the PDF fits on one page, and rendering it sends no request to the website @chromium-only', async ({ browser }, testInfo) => {
+    const { files, requests } = await snapshotLocalSite(testInfo.outputPath('snap-pdf'), true, browser);
+    expect(requests).toBe(0);
+    const pdf = await PDFDocument.load(fs.readFileSync(files.pdf!));
+    expect(pdf.getPageCount(), 'fits on one page').toBe(1);
   });
 
   test('reads the preparer from a local config, which git ignores', async ({}, testInfo) => {

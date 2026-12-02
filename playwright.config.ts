@@ -70,10 +70,13 @@ export default defineConfig({
     {
       name: 'firefox',
       use: { ...devices['Desktop Firefox'] },
+      // Tests that need Chromium itself (e.g. printing a PDF) are tagged @chromium-only.
+      grepInvert: /@chromium-only/,
     },
     {
       name: 'webkit',
       use: { ...devices['Desktop Safari'] },
+      grepInvert: /@chromium-only/,
     },
     /*
      * Branded Google Chrome (the installed browser, not Playwright's bundled

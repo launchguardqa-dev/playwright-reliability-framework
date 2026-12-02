@@ -60,7 +60,9 @@ export async function runSnapshot(options: SnapshotOptions, existingBrowser?: Br
 
   if (options.pdf !== false) {
     // Rendered from the HTML string: the browser never visits the client's site.
-    const browser = existingBrowser ?? await chromium.launch();
+    // Only Chromium can print PDFs, so a different browser passed in isn't reused.
+    const reuse = existingBrowser?.browserType().name() === 'chromium' ? existingBrowser : undefined;
+    const browser = reuse ?? await chromium.launch();
     try {
       const page = await browser.newPage();
       await page.setContent(html, { waitUntil: 'load' });
@@ -68,7 +70,7 @@ export async function runSnapshot(options: SnapshotOptions, existingBrowser?: Br
       await page.pdf({ path: files.pdf, format: 'Letter', printBackground: true, preferCSSPageSize: true });
       await page.close();
     } finally {
-      if (!existingBrowser) await browser.close();
+      if (!reuse) await browser.close();
     }
   }
   return { result, files };
