@@ -19,10 +19,21 @@ export const systemResolver: Resolver = {
 
 /**
  * DKIM keys live at <selector>._domainkey.<domain>, and the selector isn't published
- * anywhere. These are the ones the common providers use (Google Workspace, Microsoft 365,
- * Mailchimp/Mandrill, SendGrid, Zoho, Fastmail, generic hosts).
+ * anywhere. These are the defaults of common providers. A provider that generates a random
+ * or date-based selector (Amazon SES, Postmark) can't be found this way.
  */
-export const DKIM_SELECTORS = ['google', 'selector1', 'selector2', 'k1', 'k2', 's1', 's2', 'default', 'dkim', 'mail', 'smtp', 'mandrill', 'zoho', 'fm1'];
+export const DKIM_SELECTORS = [
+  'google',                                     // Google Workspace
+  'selector1', 'selector2',                     // Microsoft 365
+  'zmail', 'zoho',                              // Zoho Mail
+  'protonmail', 'protonmail2', 'protonmail3',   // Proton Mail
+  'fm1', 'fm2', 'fm3',                          // Fastmail
+  'sig1',                                       // iCloud+ custom domains
+  'k1', 'k2', 'mandrill',                       // Mailchimp, Mandrill
+  's1', 's2',                                   // SendGrid
+  'mailjet',                                    // Mailjet
+  'default', 'dkim', 'mail', 'smtp',            // generic hosting (cPanel and others)
+];
 
 /** SPF allows at most 10 DNS-querying terms; more is a permanent error (RFC 7208 §4.6.4). */
 export const SPF_LOOKUP_LIMIT = 10;

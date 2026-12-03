@@ -100,6 +100,26 @@ test.describe('Snapshot: email authentication from DNS', () => {
     expect(r.dkim.selectorsTried).toEqual(expect.arrayContaining(['google', 'selector1', 'selector2', 'k1', 's1', 'default']));
   });
 
+  test('finds the default DKIM selectors of Zoho, Proton, Fastmail and iCloud', async () => {
+    // Found on a real Zoho domain: the key is at "zmail", which Scout didn't try.
+    const zoho = fakeDns({
+      'shop.com': ['v=spf1 include:zohomail.com ~all'],
+      'zohomail.com': ['v=spf1 ip4:136.143.188.0/24 ~all'],
+      '_dmarc.shop.com': ['v=DMARC1; p=quarantine'],
+      'zmail._domainkey.shop.com': ['v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCq'],
+    }, { 'shop.com': ['mx.zoho.com', 'mx2.zoho.com', 'mx3.zoho.com'] });
+    const r = await checkEmailAuth('shop.com', zoho);
+    expect([r.dkim.status, r.dkim.selectorsFound]).toEqual(['ok', ['zmail']]);
+    expect(r.overall).toBe('ok');
+
+    for (const selector of ['protonmail', 'fm2', 'sig1']) {
+      const found = await checkEmailAuth('shop.com', fakeDns({
+        ...GOOD, 'google._domainkey.shop.com': [], [`${selector}._domainkey.shop.com`]: ['v=DKIM1; k=rsa; p=MIIB'],
+      }, GOOD_MX));
+      expect(found.dkim.selectorsFound, selector).toEqual([selector]);
+    }
+  });
+
   test('a revoked DKIM key (empty p=) does not count; a wildcard answering every name is flagged', async () => {
     expect(hasDkimKey('v=DKIM1; p=')).toBe(false);
     expect(hasDkimKey('v=DKIM1; k=rsa; p=MIIB')).toBe(true);
