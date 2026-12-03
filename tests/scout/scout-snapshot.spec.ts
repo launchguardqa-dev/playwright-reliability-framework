@@ -93,6 +93,27 @@ test.describe('Snapshot: email authentication from DNS', () => {
     expect(await countSpfLookups(dns, 'shop.com')).toBe(6);
   });
 
+  test('the same domain included twice is a duplicate, not a loop, and both count', async () => {
+    // Found on a real domain: _spf.google.com directly and again through the web host's record.
+    const dns = fakeDns({
+      'shop.com': ['v=spf1 include:host.net include:_spf.google.com ~all'],
+      'host.net': ['v=spf1 include:_spf.google.com -all'],
+      '_spf.google.com': ['v=spf1 ip4:74.125.0.0/16 ~all'],
+    });
+    // include:host.net(1) + [include:_spf.google.com(1)] + include:_spf.google.com(1)
+    expect(await countSpfLookups(dns, 'shop.com')).toBe(3);
+
+    // The same shape past the limit is reported as too many lookups, never as a loop.
+    const deep: Record<string, string[]> = {
+      ...GOOD,
+      'shop.com': ['v=spf1 a mx include:host.net include:_spf.google.com ~all'],
+      'host.net': [`v=spf1 include:_spf.google.com ${Array.from({ length: 6 }, (_, i) => `include:h${i}.net`).join(' ')} -all`],
+    };
+    for (let i = 0; i < 6; i++) deep[`h${i}.net`] = ['v=spf1 ip4:1.2.3.4 ~all'];
+    const r = await checkEmailAuth('shop.com', fakeDns(deep, GOOD_MX));
+    expect([r.spf.status, r.spf.summary, r.spf.lookups]).toEqual(['fix', '13 DNS lookups (limit 10)', 13]);
+  });
+
   test('DKIM not found is a Check worded as "not found on common selectors", never "missing"', async () => {
     const r = await checkEmailAuth('shop.com', fakeDns({ ...GOOD, 'google._domainkey.shop.com': [] }, GOOD_MX));
     expect(r.dkim.status).toBe('check');

@@ -57,12 +57,22 @@ const spfOf = (records: string[]) => records.filter((r) => /^v=spf1(\s|$)/i.test
 /**
  * Counts the DNS lookups an SPF record needs, following include: and redirect= the way
  * a receiving server does. Each include/redirect/a/mx/ptr/exists term costs one.
- * Returns Infinity on a loop.
+ * Returns Infinity on a loop: a domain that includes itself through the current chain.
+ * The same domain included twice from different places (common when a web host's record
+ * also includes Google) is not a loop: a receiving server evaluates and counts it twice.
  */
-export async function countSpfLookups(resolver: Resolver, domain: string, seen = new Set<string>()): Promise<number> {
+export async function countSpfLookups(resolver: Resolver, domain: string, chain = new Set<string>()): Promise<number> {
   const key = domain.toLowerCase();
-  if (seen.has(key)) return Infinity;
-  seen.add(key);
+  if (chain.has(key)) return Infinity;
+  chain.add(key);
+  try {
+    return await countTerms(resolver, domain, chain);
+  } finally {
+    chain.delete(key);
+  }
+}
+
+async function countTerms(resolver: Resolver, domain: string, chain: Set<string>): Promise<number> {
   const [record] = spfOf(await txt(resolver, domain));
   if (!record) return 0;
   let count = 0;
@@ -71,7 +81,7 @@ export async function countSpfLookups(resolver: Resolver, domain: string, seen =
     const include = /^include:(.+)$/.exec(t);
     const redirect = /^redirect=(.+)$/.exec(t);
     if (include || redirect) {
-      count += 1 + await countSpfLookups(resolver, (include ?? redirect)![1], seen);
+      count += 1 + await countSpfLookups(resolver, (include ?? redirect)![1], chain);
     } else if (/^(a|mx|ptr|exists)([:/]|$)/.test(t)) {
       count += 1;
     }
