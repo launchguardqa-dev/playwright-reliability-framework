@@ -1,6 +1,6 @@
 # playwright-reliability-framework
 
-> A Playwright + TypeScript automation framework built for reliability, maintainability, and CI stability. 212 tests across auth, cart, checkout, product, sorting, and navigation flows, a bug-detection matrix that proves the checks catch real defects, and LaunchGuard Scout, an automated QA scanner for any site. Gated by lint and typecheck in CI.
+> A Playwright + TypeScript automation framework built for reliability, maintainability, and CI stability. 222 tests across auth, cart, checkout, product, sorting, and navigation flows, a bug-detection matrix that proves the checks catch real defects, and LaunchGuard Scout, an automated QA scanner for any site. Gated by lint and typecheck in CI.
 
 [![Playwright Tests](https://github.com/launchguardqa-dev/playwright-reliability-framework/actions/workflows/playwright.yml/badge.svg)](https://github.com/launchguardqa-dev/playwright-reliability-framework/actions/workflows/playwright.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue)
@@ -189,6 +189,20 @@ A one-page report (HTML, PDF and JSON) for a business owner, in plain English wi
 
 **Passive only, so no permission is needed:** the snapshot does public DNS lookups and a certificate handshake, and sends no HTTP request to the site (a test runs it against a local server and asserts zero requests). The PDF is rendered from the report itself, not from the site. The preparer's name and contact for the report header come from `launchguard.config.json`, which git ignores, so personal details never reach this public repo (see `launchguard.config.example.json`).
 
+### Journeys: a smoke test for each site's key path
+
+```bash
+npm run scout -- --journeys scout/journeys/qualityrunner.com.json            # fills forms, never sends them
+npm run scout -- --journeys scout/journeys/qualityrunner.com.json --watch     # in a visible Chrome window
+npm run scout -- --journeys scout/journeys/qualityrunner.com.json --allow-submit   # owner's permission only
+```
+
+The scanner checks what's on a site; a journey checks that a customer can still **do** the thing the business depends on: get from the homepage to a quote form, fill it in, and reach the thank-you page. A journey file is a few lines of JSON per site (`goto`, `click`, `fill`, `select`, `submit`, `expectVisible`, `expectText`, `expectUrl`), using Playwright selectors such as `role=link[name="Get a quote"]`. Values can use `{{date}}`, `{{timestamp}}` and `{{env:NAME}}`, so test emails and passwords stay out of the file. [`scout/journeys/qualityrunner.com.json`](scout/journeys/qualityrunner.com.json) is the first one, run against the project's own site.
+
+Each run gets a pass, fail or "passed up to submit" per journey. A failed step is recorded with its step number, a plain error ("not found or not ready within 10s") and a screenshot, and the rest of that journey is skipped. Uncaught JavaScript errors are recorded too. The exit code is 1 when any journey fails, so it can run on a schedule.
+
+**Nothing is submitted without permission.** Without `--allow-submit`, a `submit` step and everything after it are skipped. As a backstop, every request that could change something (anything but GET, HEAD or OPTIONS) is blocked in the browser, so even a `click` on a submit button sends nothing. `goto` steps can't leave the site's own origin. `tests/scout/scout-journeys.spec.ts` checks each of these at the server. Each rule was also disabled once to confirm a test fails, and with the submit rule disabled the request blocking still stopped the form from being sent.
+
 ### Scout's own tests
 
 `tests/scout/` runs Scout against a local fixture site with **one planted bug per check** and a **clean control page that must produce zero findings**. To prove the tests can fail, two checks were deliberately sabotaged: disabling the image check failed the image test, and calling every page "slow" failed the clean-page test. Each sabotage was caught by exactly the test meant to catch it. Every later false-positive fix (below) also got a fixture test, and each one was confirmed to fail on the code from before the fix.
@@ -337,9 +351,9 @@ playwright-reliability-framework/
 │   ├── product/product.spec.ts   # Product detail page (6)
 │   ├── sorting/sorting.spec.ts   # Sort order data integrity (6)
 │   ├── users/user-variants.spec.ts # 8 checks × 5 users: proves checks catch bugs (40)
-│   ├── scout/                    # Scout's own tests against a planted-bug fixture site, a city site, blocked sites, self-navigating pages, public-scan limits, connection drops, the Lead-Path Snapshot, unit tests (130)
+│   ├── scout/                    # Scout's own tests against a planted-bug fixture site, a city site, blocked sites, self-navigating pages, public-scan limits, connection drops, the Lead-Path Snapshot, journeys, unit tests (140)
 │   └── smoke/                    # @smoke tag docs
-├── scout/                        # LaunchGuard Scout scanner (crawl, checks, report, CLI, profiles)
+├── scout/                        # LaunchGuard Scout scanner (crawl, checks, report, CLI, profiles, snapshot, journeys)
 ├── .claude/skills/qa-run/        # /qa-run Claude Code skill: AI triage on top of Scout
 ├── reports/                      # HTML report output (gitignored)
 ├── .github/workflows/

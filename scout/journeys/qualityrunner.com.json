@@ -1,0 +1,36 @@
+{
+  "site": "Quality Runner",
+  "baseUrl": "https://qualityrunner.com",
+  "journeys": [
+    {
+      "name": "Request a free snapshot",
+      "steps": [
+        { "goto": "/" },
+        { "expectVisible": "a[href^=\"tel:+1\"]" },
+        { "expectVisible": "a[href^=\"mailto:\"]" },
+        { "click": "role=link[name=\"Get a free Lead-Path Snapshot\"]" },
+        { "expectUrl": "#contact$" },
+        { "fill": "role=textbox[name=\"Your name\"]", "value": "Quality Runner smoke test" },
+        { "fill": "role=textbox[name=\"Business name\"]", "value": "Quality Runner (automated test)" },
+        { "fill": "role=textbox[name=\"Website\"]", "value": "qualityrunner.com" },
+        { "fill": "role=textbox[name=\"Email\"]", "value": "{{env:QR_TEST_EMAIL}}" },
+        { "select": "role=combobox[name=\"What's going on?\"]", "value": "Just want a free checkup" },
+        { "fill": "role=textbox[name=/Anything else/]", "value": "Automated smoke test on {{date}}. Please ignore." },
+        { "submit": "role=button[name=\"Request my free snapshot\"]" },
+        { "expectUrl": "/thanks" },
+        { "expectText": "Thanks, I got your request." }
+      ]
+    },
+    {
+      "name": "Free email check",
+      "steps": [
+        { "goto": "/" },
+        { "click": "role=link[name=\"Free email check\"]" },
+        { "expectUrl": "/email-check" },
+        { "fill": "role=textbox[name=\"Your website or business email\"]", "value": "qualityrunner.com" },
+        { "click": "role=button[name=\"Check my email\"]" },
+        { "expectVisible": "#results .summary" }
+      ]
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import { renderHtml } from './report';
 import { renderGovHtml } from './report-gov';
 import { Profile, Severity } from './types';
 import { loadPreparer, runSnapshot } from './snapshot/run';
+import { loadJourneyFile, runJourneys } from './journey/run';
 
 /**
  * LaunchGuard Scout CLI
@@ -19,6 +20,11 @@ import { loadPreparer, runSnapshot } from './snapshot/run';
  *     checks, written up as a one-page HTML + PDF report and JSON. No permission needed: it
  *     sends no request to the website itself. Your name and contact for the report header come
  *     from launchguard.config.json (git-ignored; see launchguard.config.example.json), or --config <file>.
+ *
+ *   npm run scout -- --journeys scout/journeys/qualityrunner.com.json [--allow-submit] [--watch]
+ *     Journeys: the site's own smoke test (homepage to quote form, booking page...), step by step.
+ *     Nothing is submitted without --allow-submit: use it only with the site owner's permission.
+ *     Exits 1 if any journey fails, for scheduled runs.
  *
  * Scan mode (exactly one is required):
  *   --authorized         You have permission to test the site: full crawl, PDFs downloaded and analyzed.
@@ -73,6 +79,11 @@ function fail(message: string): never {
 
 async function main() {
   const { args, positional } = parseArgs(process.argv.slice(2));
+
+  if (args.journeys) {
+    if (args.authorized || args['public-scan'] || args.snapshot) fail('--journeys is its own mode: drop --authorized / --public-scan / --snapshot.');
+    return journeys(args);
+  }
 
   if (args.snapshot) {
     if (args.authorized || args['public-scan']) fail('--snapshot is its own mode: drop --authorized / --public-scan.');
@@ -218,6 +229,36 @@ async function snapshot(args: Record<string, string | boolean>, positional: stri
   console.log(`\nReport: ${path.resolve(files.html)}`);
   if (files.pdf) console.log(`PDF:    ${path.resolve(files.pdf)}`);
   console.log(`Data:   ${path.resolve(files.json)}\n`);
+}
+
+/** Journeys: the site's own smoke test, from a journey file. */
+async function journeys(args: Record<string, string | boolean>) {
+  if (typeof args.journeys !== 'string') fail('give a journey file. Example: npm run scout -- --journeys scout/journeys/qualityrunner.com.json');
+  const file = loadJourneyFile(args.journeys);
+  const allowSubmit = args['allow-submit'] === true;
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const outDir = typeof args.out === 'string' ? args.out : path.join('scout-reports', `journeys-${new URL(file.baseUrl).hostname}-${stamp}`);
+
+  console.log(`\nLaunchGuard Journeys → ${file.site} (${file.baseUrl})`);
+  console.log(allowSubmit
+    ? '  Submitting is ALLOWED (--allow-submit): forms will really be sent. Use only with the owner’s permission.\n'
+    : '  Submitting is off: forms are filled but never sent (add --allow-submit, with permission).\n');
+  const result = await runJourneys(file, {
+    allowSubmit,
+    outDir,
+    watch: args.watch ? { slowMo: Number(args['slow-mo'] ?? 300) } : undefined,
+    log: (m) => console.log(`  ${m}`),
+  });
+
+  const label = { passed: 'PASSED', partial: 'PASSED up to submit (not sent)', failed: 'FAILED' };
+  console.log('');
+  for (const j of result.journeys) {
+    console.log(`  ${label[j.status].padEnd(31)} ${j.name} (${(j.durationMs / 1000).toFixed(1)}s)`);
+    if (j.pageErrors.length) console.log(`    JavaScript errors on the page: ${j.pageErrors.length} (see journeys.json)`);
+    if (j.screenshot) console.log(`    Screenshot: ${path.resolve(j.screenshot)}`);
+  }
+  console.log(`\nResults: ${path.resolve(outDir, 'journeys.json')}\n`);
+  if (result.journeys.some((j) => j.status === 'failed')) process.exit(1);
 }
 
 main().catch((e) => fail((e as Error).message));
